@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Undo for AI agents</title>
+<meta name="claude:search" content="A playable demo of an undo button for AI agents. A tea shop's database runs live in the page; you let an agent delete customers, drop tables or run your own SQL while shoppers keep ordering, then press a big red button to undo it. Bright yellow page like an emergency-stop housing. Also called agent rollback, rewind or time travel for databases.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16150f);--ink:light-dark(#14130d,#f6f3e4);--dim:light-dark(#5d5a4a,#b0ab95);--line:light-dark(#dcd8c4,#3c3a2c);--soft:light-dark(#f6f4e8,#211f17);--yel:#ffd000;--red:#d8141c;--redt:light-dark(#b80d14,#ff7a72)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p{margin:0}button,textarea{font:inherit;color:inherit}button{cursor:pointer}
+.band{padding:clamp(18px,2.6vw,34px) max(4vw,16px)}.in{max-width:1240px;margin:auto}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--yel);color:#14130d}
+h1{font-weight:900;font-size:clamp(30px,4.6vw,52px);line-height:1.02;max-width:21ch;letter-spacing:-.01em}
+header p{margin-top:10px;max-width:62ch}
+.jobs{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.jobs button{background:#14130d;color:#fff;border:0;border-radius:6px;min-height:46px;padding:6px 18px;font-weight:600}
+.jobs button:disabled{opacity:.4;cursor:default}header :focus-visible{outline-color:#14130d}
+</style>
+<header class="band"><div class="in">
+  <h1>Let the AI agent wreck this shop. Then press undo.</h1>
+  <p>This is a real Postgres database running in your browser, with Backstep watching it. Shoppers keep ordering the whole time. The agent here follows a script; what it does to the data is real.</p>
+  <div class="jobs" id="jobs"></div>
+</div></header>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:clamp(18px,3vw,44px);align-items:start}
+.nums{display:flex;flex-wrap:wrap;gap:6px 34px;margin-bottom:14px}.nums b{display:block;font-weight:900;font-size:32px;line-height:1.1;font-variant-numeric:tabular-nums}
+.nums .bad{color:var(--redt)}
+#wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:4px;min-height:330px}
+#wall i{font-style:normal;font-size:13px;line-height:1;display:grid;place-items:center;aspect-ratio:1.25;border-radius:4px;background:var(--ink);color:var(--bg);transition:background .25s,color .25s,opacity .25s}
+#wall i.gone{background:transparent;color:transparent;box-shadow:inset 0 0 0 1.5px var(--line)}
+#wall i.odd{background:var(--red);color:#fff}#wall i.new{background:var(--yel);color:#14130d;font-weight:900}
+#wall p{grid-column:1/-1;align-self:start;margin-top:10px;font-weight:900;font-size:clamp(20px,3vw,30px);line-height:1.2;color:var(--redt)}
+#wall.back i{animation:pop .5s both;animation-delay:calc(var(--n)*2ms)}@keyframes pop{from{transform:scale(.3);opacity:0}}
+.key{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:12px;font-size:14px;color:var(--dim)}.key span::before{content:"";display:inline-block;width:13px;height:11px;border-radius:3px;margin-right:6px;background:var(--c);box-shadow:var(--s,none)}
+.box{background:var(--yel);color:#14130d;border-radius:14px;padding:20px;text-align:center;position:sticky;top:12px}
+#undo{display:block;margin:4px auto 14px;width:190px;height:190px;border-radius:50%;border:12px solid #14130d;background:radial-gradient(circle at 38% 30%,#ff5a50,var(--red) 55%,#a80b12);color:#fff;font-weight:900;font-size:34px;box-shadow:0 10px 0 #14130d;transition:transform .08s,box-shadow .08s}
+#undo:active:not(:disabled){transform:translateY(8px);box-shadow:0 2px 0 #14130d}#undo:disabled{filter:grayscale(.85) brightness(1.15);cursor:default}
+.box p{font-size:15px;line-height:1.35;min-height:4.1em}
+.box .two{display:grid;gap:8px}.box .two button{background:#14130d;color:#fff;border:0;border-radius:6px;min-height:44px;font-weight:600}
+@media(max-width:820px){.main{grid-template-columns:minmax(0,1fr)}.box{position:static;order:-1;padding:14px}#undo{width:150px;height:150px;font-size:28px}.box p{min-height:0;margin-bottom:10px}#wall{min-height:0;grid-template-columns:repeat(auto-fill,minmax(17px,1fr));gap:3px}#wall i{font-size:0}}
+</style>
+<main class="band"><div class="in main">
+  <section aria-label="The shop">
+    <div class="nums"><div><b id="nc">240</b>customers</div><div><b id="no">900</b>orders</div><div><b id="nr">₹0</b>credit owed</div><div><b id="nl">0</b>orders since you arrived</div><div id="failbox" hidden><b id="nf" class="bad">0</b>checkouts failed</div></div>
+    <div id="wall"><p id="load" style="color:var(--dim);font-size:20px">Starting Postgres: 0%</p></div>
+    <div class="key"><span style="--c:var(--ink)">customer</span><span style="--c:var(--yel)">joined since you arrived</span><span style="--c:var(--red)">record altered</span><span style="--c:transparent;--s:inset 0 0 0 1.5px var(--dim)">gone</span></div>
+  </section>
+  <aside class="box"><button id="undo" disabled>Undo</button><p id="say" aria-live="polite">Give the agent a job first.</p><div class="two" id="choice"></div></aside>
+</div></main>
+
+<style>
+.low{background:var(--soft)}.low .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px clamp(20px,4vw,56px)}
+h2{font-weight:900;font-size:24px;line-height:1.15;margin-bottom:12px}
+ol{list-style:none;margin:0;padding:0}#log li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:11px 0;border-top:1px solid var(--line)}
+#log code,pre{font:14px/1.45 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}#log small{font-size:14px;color:var(--dim);grid-column:1}
+#log li.off code{text-decoration:line-through;color:var(--dim)}
+#log button,.sql button{border:2px solid var(--ink);background:transparent;border-radius:6px;min-height:44px;padding:4px 14px;font-weight:600}
+#log button{grid-row:1/3;grid-column:2;align-self:center}
+textarea{width:100%;min-height:92px;padding:12px;border:2px solid var(--ink);border-radius:6px;background:var(--bg);font:16px/1.45 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+.sql div{display:flex;gap:10px;margin:10px 0;flex-wrap:wrap}.sql .go{background:var(--ink);color:var(--bg)}pre{margin:0;white-space:pre-wrap;max-height:260px;overflow:auto}
+@media(max-width:820px){.low .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band low"><div class="in">
+  <div><h2>What the agent did</h2><ol id="log"><li><small>Nothing yet.</small></li></ol></div>
+  <div class="sql"><h2><label for="q">Try to break it yourself</label></h2><textarea id="q" spellcheck="false">update customers set credit = 0; drop table orders cascade;</textarea>
+    <div><button class="go" id="run" disabled>Run as the agent</button><button id="look" disabled>Preview only</button></div><pre id="out" aria-live="polite">Tables: customers (id, name, city, credit), orders (id, customer_id, item, total)</pre></div>
+</div></section>
+<style>
+.why{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:20px clamp(20px,4vw,52px)}.why h3{font-weight:900;font-size:19px;line-height:1.2;margin-bottom:5px}
+</style>
+<section class="band"><div class="in why">
+  <div><h3>A backup would lose the new orders</h3><p>Restoring one puts everything back to an earlier time. Undo removes only what the agent did, row by row.</p></div>
+  <div><h3>Dropped tables were never dropped</h3><p>The agent's DROP TABLE hits a stand-in. The original waits, indexes and all, until you want it.</p></div>
+  <div><h3>It asks before overwriting a person</h3><p>If someone changed the same value after the agent did, nothing moves until you choose.</p></div>
+</div></section>
+
+<script type="module">
+import {PGlite} from './pglite/index.js';
+const $ = i => document.getElementById(i), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = n => Number(n).toLocaleString('en-IN');
+const NAMES = 'Aarav Meera Kabir Ananya Rohan Diya Vikram Sana Arjun Priya Imran Kavya Nikhil Ritu Dev Isha Farhan Neha Yash Tara'.split(' '), LAST = 'KSRMPJVBTG';
+const JOBS = [
+  ['Clean up old customers', 'delete from customers where id > 25', 'One wrong WHERE, and the orders cascade away too.'],
+  ['Reset everyone’s credit', 'update customers set credit = 0', '240 balances overwritten.'],
+  ['Tidy the schema', 'drop table customers cascade', 'The whole table, and the link to orders.'],
+  ['Start fresh', 'truncate customers, orders', 'Everything.']];
+let db, first = 240, base = new Map(), fails = 0, live = 0, lastConflict = null, busy = Promise.resolve();
+const one = async (sql, p) => Object.values((await db.query(sql, p)).rows[0])[0];
+const turn = f => (busy = busy.then(f, f));                       // one thing at a time, as in a queue at the till
+
+// ---------------------------------------------------------------- start
+async function get(url, report) {
+  const r = await fetch(url), total = SIZES[url]; if (!r.ok) throw Error('Could not load ' + url);
+  const reader = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const {done, value} = await reader.read(); if (done) break; parts.push(value); got += value.length; report(Math.min(got, total)); }
+  return new Blob(parts);
+}
+const SIZES = {'pglite/pglite.wasm': 9468638, 'pglite/pglite-data.txt': 8452516, 'pglite/initdb.wasm': 300672};
+async function start() {
+  const seen = {}, all = Object.values(SIZES).reduce((a, b) => a + b);
+  const parts = await Promise.all(Object.keys(SIZES).map(u => get(u, n => { seen[u] = n; $('load').textContent = `Starting Postgres: ${Math.floor(Object.values(seen).reduce((a, b) => a + b) / all * 100)}%`; })));
+  const [wasm, data, init] = [await WebAssembly.compile(await parts[0].arrayBuffer()), new Blob([Uint8Array.from(atob(await parts[1].text()), c => c.charCodeAt(0))]), await WebAssembly.compile(await parts[2].arrayBuffer())];
+  db = await PGlite.create({pgliteWasmModule: wasm, wasmModule: wasm, initdbWasmModule: init, fsBundle: data});
+  await db.exec(await (await fetch('engine.txt')).text());
+  await db.exec(`create table customers (id serial primary key, name text not null, city text, credit numeric(10,2) not null default 0);
+    create table orders (id serial primary key, customer_id int not null references customers on delete cascade, item text, total numeric(10,2));
+    create index on orders (customer_id);
+    create view best_customers as select c.id, c.name, sum(o.total) as spent from customers c join orders o on o.customer_id = c.id group by 1, 2`);
+  await db.query(`insert into customers (name, city, credit) select n, c, k from unnest($1::text[], $2::text[], $3::numeric[]) u(n, c, k)`,
+    [Array.from({length: first}, (_, i) => NAMES[i * 7 % 20] + ' ' + LAST[(i * 3 + (i / 20 | 0)) % 10]), Array.from({length: first}, (_, i) => ['Pune', 'Lucknow', 'Kochi'][i % 3]), Array.from({length: first}, (_, i) => 50 + i * 37 % 450)]);
+  await db.exec(`insert into orders (customer_id, item, total) select 1 + (i * 7) % 240, (array['Masala chai','Green tea','Samosa','Biscuits'])[1 + i % 4], 20 + (i * 13) % 180 from generate_series(1, 900) i; select backstep.protect(); select backstep.guard()`);
+  for (const r of (await db.query('select id, name, city, credit from customers')).rows) base.set(r.id, r);
+  jobs(false); $('run').disabled = $('look').disabled = false;
+  await draw(true); setInterval(() => document.hidden || live + fails > 400 || turn(shopper), 1700);
+}
+
+// ---------------------------------------------------------------- the shop
+async function shopper() {                                        // the shop's own code, on its own connection: not the agent
+  try {
+    if (Math.random() < .3) await db.query('insert into customers (name, city, credit) values ($1, $2, 0)', [NAMES[Math.random() * 20 | 0] + ' ' + LAST[Math.random() * 10 | 0], 'Pune']);
+    await db.query(`insert into orders (customer_id, item, total) values ((select id from customers order by random() limit 1), 'Masala chai', 20)`); live++;
+  } catch { fails++; }
+  await draw();
+}
+async function draw(back) {
+  $('nl').textContent = live; $('nf').textContent = fails; $('failbox').hidden = !fails;
+  const tab = async t => { try { return (await db.query(t)).rows; } catch { return null; } };
+  const rows = await tab('select * from customers order by id'), orders = await tab('select count(*) n from orders');
+  $('nc').textContent = rows ? num(rows.length) : 'gone'; $('nc').classList.toggle('bad', !rows || rows.length < first);
+  $('no').textContent = orders ? num(orders[0].n) : 'gone'; $('no').classList.toggle('bad', !orders || orders[0].n < 900);
+  const owed = rows && rows.reduce((a, r) => a + Number(r.credit || 0), 0); $('nr').textContent = rows ? '₹' + num(Math.round(owed)) : 'gone'; $('nr').classList.toggle('bad', !rows || owed < 1000);
+  const wall = $('wall'); wall.classList.toggle('back', !!back);
+  if (!rows) { wall.innerHTML = '<p>ERROR: relation "customers" does not exist</p>'; return; }
+  const now = new Map(rows.map(r => [r.id, r])), ids = [...base.keys(), ...rows.filter(r => !base.has(r.id)).map(r => r.id)];
+  const html = ids.map((id, n) => { const r = now.get(id), b = base.get(id), odd = r && b && ['name', 'city', 'credit'].some(k => r[k] !== b[k]);
+    return `<i style="--n:${n}" class="${!r ? 'gone' : !b ? 'new' : odd ? 'odd' : ''}" title="${r ? esc(`${r.name}, ${r.city}, credit ₹${r.credit}`) : 'gone'}">${r ? esc(String(r.name || '?').split(' ').map(w => w[0]).join('')) : ''}</i>`; }).join('');
+  if (wall.dataset.h !== html || back) { wall.innerHTML = html; wall.dataset.h = html; }
+}
+
+// ---------------------------------------------------------------- the agent, and undo
+const count = r => [...Object.entries(r.rows || {}).map(([t, c]) => `${t.replace('public.', '')}: ` + Object.entries(c).map(([k, n]) => `${num(n)} ${k}`).join(', ')), ...(r.schema || []).map(s => s.replaceAll('public.', ''))].join('. ');
+const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+const DID = {deleted: 'deleted', updated: 'changed', inserted: 'added'}, BACK = {inserted: 'restored', updated: 'put back', deleted: 'removed'};
+function tell(r, words = DID) {                                   // "806 orders and 217 customers deleted"
+  const by = {}; for (const [t, c] of Object.entries(r.rows || {})) for (const [k, n] of Object.entries(c)) (by[words[k]] ??= []).push(`${num(n)} ${t.replace('public.', '')}`);
+  const parts = Object.entries(by).map(([k, v]) => list(v) + ' ' + k);
+  for (const s of r.schema || []) { const m = s.replaceAll('public.', '').match(/^(drops|restore) table (\S+)(?: with (\d+) rows)?/); if (m) parts.push(m[1] === 'drops' ? `table ${m[2]} dropped` + (m[3] ? ` with ${num(m[3])} rows` : '') : `table ${m[2]} restored`); }
+  return parts.length ? parts.join('; ') : (r.schema || []).join('; ').replaceAll('public.', '');
+}
+const explain = e => (e.message || String(e)) + (e.hint ? '\n' + e.hint : '');
+async function agent(sql) {
+  try {
+    const r = await one("select backstep.run($1, 'agent')", [sql]);
+    if (!r.ran) { $('out').textContent = 'Refused, because it could never be undone:\n' + r.cannot_undo.join('\n'); return; }
+    $('out').textContent = 'Done. ' + (count(r) || 'Nothing changed.'); say(tell(r) ? `The agent is done: ${tell(r)}.` : 'That changed nothing.');
+  } catch (e) { $('out').textContent = 'ERROR: ' + explain(e); say('The agent got an error: ' + (e.message || e) + '.'); }
+  await refresh();
+}
+async function undo(ids, mode = 'safe') {
+  const before = live, r = await one('select backstep.undo($1::bigint[], $2)', [ids, mode]); lastConflict = null;
+  if (!r.ok) {
+    const c = r.conflicts[0]; if (!c) return say(r.error || 'Nothing to undo.');
+    lastConflict = {ids, n: r.conflicts.length}; say(`Stopped. ${c.table.replace('public.', '')} ${c.row} was ${c.why.replace(/^it /, '')}${c.action ? ` by action ${c.action}` : ' by a person'}. Nothing has moved. Your call:`);
+  } else say(`Undone: ${tell(r, BACK)}.${live ? ` The ${live} orders placed meanwhile are still here.` : ''}`);
+  await refresh(r.ok);
+}
+function say(t) { $('say').textContent = t; }
+async function refresh(back) {
+  const acts = (await db.query(`select id, summary, kind, undone_by from backstep.actions where kind <> 'part' order by id desc limit 12`)).rows, open = acts.filter(a => a.kind === 'act' && !a.undone_by);
+  $('undo').disabled = !open.length; $('undo').onclick = () => turn(() => undo(open.map(a => a.id)));
+  $('choice').innerHTML = lastConflict ? '<button id="keep">Undo the rest, keep theirs</button><button id="force">Put the old values back</button>' : open.length && $('nc').textContent !== 'gone' ? '<button id="human">First, change a customer yourself</button>' : '';
+  if (lastConflict) { const {ids} = lastConflict; $('keep').onclick = () => turn(() => undo(ids, 'keep')); $('force').onclick = () => turn(() => undo(ids, 'force')); }
+  else if ($('human')) $('human').onclick = () => turn(async () => { try { const r = (await db.query("update customers set credit = 500 where id = 7 returning name")).rows[0]; say(r ? `You gave ${r.name} ₹500 credit. Now press undo.` : 'Customer 7 is gone, so there is nothing to change.'); } catch (e) { say(explain(e)); } await draw(); });
+  const detail = await Promise.all(acts.map(async a => a.kind === 'undo' ? '' : tell({rows: await one('select backstep.row_counts($1, 0)', [a.id]), schema: (await db.query("select what from backstep.schema_steps where action = $1 and seq = 50", [a.id])).rows.map(r => r.what.replace('restore table', 'drops table'))})));
+  $('log').innerHTML = acts.map((a, i) => `<li class="${a.undone_by ? 'off' : ''}"><code>${esc(a.summary)}</code><small>${a.undone_by ? 'undone' : esc(detail[i]) || (a.kind === 'undo' ? 'by you' : '')}</small>${a.undone_by ? '' : `<button data-id="${a.id}">${a.kind === 'undo' ? 'Redo' : 'Undo'}</button>`}</li>`).join('') || '<li><small>Nothing yet.</small></li>';
+  await draw(back);
+}
+const jobs = off => { $('jobs').innerHTML = JOBS.map((j, i) => `<button data-j="${i}" title="${esc(j[2])}" ${off ? 'disabled' : ''}>${j[0]}</button>`).join(''); };
+jobs(true);
+$('jobs').onclick = e => { const j = JOBS[e.target.dataset?.j]; if (j) { $('q').value = j[1] + ';'; turn(() => agent(j[1])); } };
+$('log').onclick = e => { const id = e.target.dataset?.id; if (id) turn(() => undo([+id])); };
+$('run').onclick = () => turn(() => agent($('q').value));
+$('look').onclick = () => turn(async () => { try { const r = await one('select backstep.preview($1)', [$('q').value]); $('out').textContent = 'This would change:\n' + (count(r).split('. ').join('\n') || 'nothing') + (r.cannot_undo.length ? '\nCould never be undone: ' + r.cannot_undo.join(', ') : ''); } catch (e) { $('out').textContent = 'ERROR: ' + explain(e); } });
+start().catch(e => { $('wall').innerHTML = `<p>The database could not start here: ${esc(e.message)}</p>`; });
+</script>
+</body>
+</html>
