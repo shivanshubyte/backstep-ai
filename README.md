@@ -1,6 +1,15 @@
 # Backstep
 
-An undo button for AI agents. Files and Postgres, one timeline.
+**An undo button for AI agents.** When an agent deletes the wrong files, rows or tables, Backstep puts them back and keeps the work people did since.
+
+[![tests](https://github.com/shivanshubyte/backstep-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/shivanshubyte/backstep-ai/actions/workflows/ci.yml)
+
+[![The Backstep page: an agent knocks blocks out of a 3D undo arrow, then undo flies them back](docs/backstep.gif)](https://shivanshubyte.github.io/backstep-ai/)
+
+- **[Try the live page](https://shivanshubyte.github.io/backstep-ai/)**: the real Backstep screen on made-up shop data.
+- **[Break a real database](https://shivanshubyte.github.io/backstep-ai/shop/)**: Postgres running in your browser, with the same undo engine as the tool.
+
+In the terminal it looks like this:
 
 ```
 $ backstep log
@@ -14,9 +23,6 @@ Undone as #4. 1 file changed; orders: 80 inserted; customers: 20 inserted; resto
 ```
 
 Your team's edits and your customers' new orders from the last three minutes are still there. That is the difference from restoring a backup.
-
-**Try it without installing:** open `demo/index.html` through any web server (`python -m http.server -d demo`). It runs a real Postgres in the browser
-with the same engine file.
 
 ## Why
 
@@ -33,10 +39,11 @@ sandboxes. Backstep assumes some mistakes get through, and makes them cheap.
 
 ## Set up
 
-Needs Python 3.11+. The database part needs Postgres (tested on 16, and on 19 in the browser demo). Tested on Linux; written to run on macOS too.
+Needs Python 3.11+. The database part needs Postgres (tested on 16, and on 19 in the browser demo). Tested on Linux and macOS.
 
 ```bash
-pip install -e .
+git clone https://github.com/shivanshubyte/backstep-ai.git
+pipx install -e ./backstep-ai           # or pip install -e, inside a virtual environment
 cd your-project
 export DATABASE_URL=postgresql://...      # leave out to protect files only
 backstep init --claude                    # --claude: watch Claude Code through its hooks
@@ -69,6 +76,16 @@ Calls with neither rule go straight through and are marked as not undoable.
 `forget --days 30`. Undoing an undo, by its number, is redo.
 
 If someone changed the same value after the agent did, nothing moves and you see who and what. Then `--keep` undoes everything else, or `--force` lets the old values win.
+
+## The page
+
+`backstep ui` opens the timeline at http://localhost:4747. The arrow stands for your project and is driven by the real history.
+
+- An agent at work turns the page red. What it breaks knocks blocks out of the arrow, more of them for a bigger change.
+- Undo flies the blocks home along the path they left by.
+- Drag the timeline to see how things stood at any moment. Looking changes nothing.
+
+It is one HTML file with hand-written WebGL2 and no libraries. It has a pause button, follows the system's reduced motion setting, and works without WebGL.
 
 ## How it works
 
@@ -113,6 +130,6 @@ A superuser on a scratch Postgres: `DATABASE_URL=postgresql://dev:dev@localhost:
 
 ## Layout
 
-`backstep/engine.sql` the database engine · `files.py` snapshots and merging · `core.py` the timeline · `mcp_server.py` · `hook.py` · `cli.py` · `ui.py` · `demo/` · `tests/`
+`backstep/engine.sql` the database engine · `files.py` snapshots and merging · `core.py` the timeline · `mcp_server.py` · `hook.py` · `cli.py` · `ui.py` and `web/` the page · `demo/` the shop with Postgres in the browser · `site/` builds the public page · `tests/`
 
-The demo includes [PGlite](https://github.com/electric-sql/pglite) (Apache-2.0).
+The demo includes [PGlite](https://github.com/electric-sql/pglite) (Apache-2.0). The page uses the fonts Anybody and B612 (SIL Open Font License).

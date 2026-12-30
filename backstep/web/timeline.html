@@ -165,7 +165,7 @@ const arrow = (() => {
   const FS = `#version 300 es
   precision highp float; in vec3 n; in vec2 q; in float hot, back, deep, inner; out vec4 o; uniform vec3 field;
   void main(){
-    vec3 m=normalize(n), sun=normalize(vec3(-.32,.5,.95)); vec2 e=abs(q-.5)*2.; float edge=smoothstep(.82,.98,max(e.x,e.y));
+    vec3 m=normalize(n), sun=normalize(vec3(-.08,.42,1.)); vec2 e=abs(q-.5)*2.; float edge=smoothstep(.82,.98,max(e.x,e.y));
     vec3 base=mix(vec3(.95,.96,1.),vec3(.52,.6,1.),inner); base=mix(base,vec3(1.,.36,.2),hot); base=mix(base,vec3(1.,.83,.25),back);
     float lit=max(dot(m,sun),0.), rim=pow(1.-max(m.z,0.),3.);
     vec3 c=base*(.3+.7*lit)+field*(.32*(1.-lit))+rim*.1; c=mix(c,base,max(back*.55,hot*.2)); c*=1.-edge*.2;
