@@ -21,12 +21,14 @@ create table if not exists actions (
     before text, after text,                      -- file trees
     db integer,                                   -- action id inside Postgres
     result text,                                  -- json: what changed, for people
-    undoes text, undone_by integer);
+    undoes text, undone_by integer,
+    ended real);
 create table if not exists calls (                -- calls to outside tools: emails, payments, tickets
     action integer primary key, server text, tool text, args text, undo_tool text, undo_args text,
     state text not null, due real, reply text);   -- held | sending | sent | cancelled | failed | compensated
-create table if not exists pending (key text primary key, action integer);
+create table if not exists pending (key text primary key, action integer, session text, agent text);
 """
+ADDED = ("actions add column ended real", "pending add column session text", "pending add column agent text")      # for logs made before these existed
 
 
 class BackstepError(Exception):
@@ -60,6 +62,9 @@ class Backstep:
         self.log.row_factory = sqlite3.Row
         self.log.execute("pragma journal_mode = wal")
         self.log.executescript(SCHEMA)
+        for column in ADDED:
+            with contextlib.suppress(sqlite3.OperationalError):
+                self.log.execute(f"alter table {column}")
 
     @contextlib.contextmanager
     def lock(self):
@@ -108,14 +113,15 @@ class Backstep:
         result, after = dict(extra or {}), None
         if a["before"]:
             with self.lock():
+                before = self.get(aid)["before"]                     # read under the lock: an undo may just have moved it
                 tree = self.files.snapshot()
                 after = self.files.blobs.put_tree(tree)
-            if after != a["before"]:
-                result["files"] = changed(self.files.blobs.get_tree(a["before"]), tree) or {"changed": ["(folders or permissions)"]}
+            if after != before:
+                result["files"] = changed(self.files.blobs.get_tree(before), tree) or {"changed": ["(folders or permissions)"]}
         if a["db"]:
             with self.pg() as con:
                 if session:
-                    con.execute("update backstep.sessions set action = null where session = %s", (session,))
+                    con.execute("update backstep.sessions set action = null where session = %s and action = %s", (session, a["db"]))
                 rows = con.execute("select backstep.row_counts(%s, 0)", (a["db"],)).fetchone()[0]
                 if rows:
                     result["rows"] = rows
@@ -125,8 +131,31 @@ class Backstep:
         if not result and not keep:
             self.log.execute("delete from actions where id = ?", (aid,))
             return None
-        self.log.execute("update actions set status = 'done', after = ?, result = ? where id = ?", (after, json.dumps(result | ({"command": command} if command else {})), aid))
+        self.log.execute("update actions set status = 'done', ended = ?, after = ?, result = ? where id = ?", (time.time(), after, json.dumps(result | ({"command": command} if command else {})), aid))
         return {"action": aid, **result}
+
+    def finish_unreported(self, aid: int, session: str | None = None):
+        """Close an action whose end was never reported: refused by the person, or interrupted. What others recorded meanwhile is theirs."""
+        with self.lock():
+            a = self.get(aid)
+            for r in self.log.execute("select before, after from actions where id <> ? and ended >= ? and after is not null order by ended", (aid, a["at"])).fetchall():
+                self._not_by(aid, self.files.blobs.get_tree(r["before"]), self.files.blobs.get_tree(r["after"]))
+        return self.finish(aid, session=session)
+
+    def _not_by(self, aid: int, before: dict, after: dict):
+        """The step before -> after happened during open action `aid` but is not its work: move its starting point past it."""
+        start = self.get(aid)["before"]
+        if not start:
+            return
+        tree = self.files.blobs.get_tree(start)
+        for rel in set(before) | set(after):
+            old, new = before.get(rel), after.get(rel)
+            if old != new and tree.get(rel) == old:                  # otherwise the action had touched it first: keep that on record
+                if new:
+                    tree[rel] = new
+                else:
+                    tree.pop(rel, None)
+        self.log.execute("update actions set before = ? where id = ?", (self.files.blobs.put_tree(tree), aid))
 
     def get(self, aid: int) -> sqlite3.Row:
         row = self.log.execute("select * from actions where id = ?", (aid,)).fetchone()
@@ -248,10 +277,12 @@ class Backstep:
                     else:
                         conflicts.append({"call": f"{c['server']}.{c['tool']}", "why": f"reverse it with {c['undo_tool']} {c['undo_args']}", "undoing": c["action"]})
             result = {k: v for k, v in {"files": changed(now, want), "rows": dbr.get("rows"), "schema": dbr.get("schema"), "calls": cancelled, "notes": dbr.get("notes")}.items() if v}
-            put = self.files.blobs.put_tree
-            uid = self.log.execute("insert into actions (at, actor, tool, summary, kind, status, before, after, db, result, undoes) values (?,?,'undo',?,'undo','done',?,?,?,?,?)",
-                                   (time.time(), actor, "Undid " + ", ".join(f"#{r['id']}" for r in reversed(rows)), put(now), put(self.files.snapshot()), db_action, json.dumps(result),
-                                    json.dumps([r["id"] for r in rows]))).lastrowid
+            put, after = self.files.blobs.put_tree, self.files.snapshot()
+            for r in self.log.execute("select id from actions where status = 'open'").fetchall():      # say, the agent's own `backstep undo` command
+                self._not_by(r["id"], now, after)
+            uid = self.log.execute("insert into actions (at, actor, tool, summary, kind, status, before, after, db, result, undoes, ended) values (?,?,'undo',?,'undo','done',?,?,?,?,?,?)",
+                                   (time.time(), actor, "Undid " + ", ".join(f"#{r['id']}" for r in reversed(rows)), put(now), put(after), db_action, json.dumps(result),
+                                    json.dumps([r["id"] for r in rows]), time.time())).lastrowid
             for r in rows:
                 self._mark(r["id"], uid)
             return {"ok": True, "action": uid, "conflicts": conflicts, **result}

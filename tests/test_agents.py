@@ -231,6 +231,95 @@ def test_claude_code_session(project, db, tmp_path, monkeypatch):
     assert state(db) == rows
 
 
+def before_tool(project, key, command, **more):
+    fire(project, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command}, tool_use_id=key, **more)
+
+
+def after_tool(project, key, command, **more):
+    fire(project, hook_event_name="PostToolUse", tool_name="Bash", tool_input={"command": command}, tool_use_id=key, tool_response={}, **more)
+
+
+def test_plain_undo_never_brings_the_damage_back(project):
+    (project.root / "b").write_text("b")
+    project.shell("rm app.py")
+    project.shell("rm b")
+    undo = lambda: subprocess.run([BIN, "undo"], text=True, capture_output=True)  # noqa: E731
+    assert undo().returncode == 0 and (project.root / "b").exists() and not (project.root / "app.py").exists()
+    assert undo().returncode == 0 and (project.root / "b").exists() and (project.root / "app.py").exists()
+    last = undo()
+    assert last.returncode == 1 and "Nothing to undo" in last.stderr and (project.root / "app.py").exists()
+    redo = next(h["id"] for h in project.history() if h["kind"] == "undo")
+    assert project.undo([redo])["ok"] and not (project.root / "app.py").exists()          # asked for by number, it is still a redo
+
+
+def test_an_agents_own_undo_command_is_not_listed_twice(project, db):
+    before, rows = tree(project), state(db)
+    a = project.shell('rm app.py; psql -q "$DATABASE_URL" -c "delete from customers"')["action"]
+    before_tool(project, "u1", f"backstep undo {a}; echo hi > more")
+    subprocess.run(f"{BIN} undo {a}; echo hi > more", shell=True, check=True, capture_output=True)
+    after_tool(project, "u1", f"backstep undo {a}; echo hi > more")
+    undid, mine = sorted(project.history(2), key=lambda h: h["kind"], reverse=True)
+    assert undid["kind"] == "undo" and mine["result"]["files"] == {"created": ["more"]}    # what else the command did is still on record
+    assert project.undo([mine["id"]])["ok"] and tree(project) == before and state(db) == rows
+    b = project.shell("rm app.py")["action"]
+    before_tool(project, "u2", f"backstep undo {b}")
+    subprocess.run([BIN, "undo", str(b)], check=True, capture_output=True)
+    after_tool(project, "u2", f"backstep undo {b}")
+    assert [h["kind"] for h in project.history(2)] == ["undo", "act"] and project.history(2)[1]["id"] == b
+
+
+@pytest.mark.parametrize("end", ["Stop", "Interrupt", "SessionEnd"])
+def test_a_refused_command_is_closed_when_the_turn_ends(project, end):
+    before_tool(project, "ok", "echo 1 > one")
+    before_tool(project, "no", "rm -rf /")                      # refused: Claude Code sends nothing more about it
+    (project.root / "one").write_text("1")
+    after_tool(project, "ok", "echo 1 > one")
+    before_tool(project, "ok2", "rm app.py")
+    (project.root / "app.py").unlink()
+    after_tool(project, "ok2", "rm app.py")
+    first = next(h["id"] for h in project.history() if h["summary"] == "rm app.py")
+    project.undo([first])
+    assert [h["summary"] for h in project.history() if h["status"] == "open"] == ["rm -rf /"]
+    fire(project, hook_event_name=end)
+    assert [h["summary"] for h in project.history()] == [f"Undid #{first}", "rm app.py", "echo 1 > one"]
+    assert project.log.execute("select count(*) from pending").fetchone()[0] == 0
+
+
+def test_an_interrupted_command_keeps_what_it_did(project, db, tmp_path, monkeypatch):
+    before, rows, env = tree(project), state(db), tmp_path / "env.sh"
+    monkeypatch.setenv("CLAUDE_ENV_FILE", str(env))
+    fire(project, hook_event_name="SessionStart", source="startup")
+    before_tool(project, "cut", "wreck.sh")
+    subprocess.run(f'. {env}; rm app.py; psql -q "$DATABASE_URL" -c "delete from orders"', shell=True, cwd=project.root, check=True, capture_output=True)
+    fire(project, hook_event_name="Interrupt", reason="user_interrupt")
+    h = project.history()
+    assert len(h) == 1 and h[0]["status"] == "done" and h[0]["result"]["files"] == {"deleted": ["app.py"]} and h[0]["result"]["rows"] == {"public.orders": {"deleted": 40}}
+    assert project.undo([h[0]["id"]])["ok"] and tree(project) == before and state(db) == rows
+
+
+def test_a_helper_agent_still_at_work_is_left_alone(project):
+    before_tool(project, "h1", "rm app.py", agent_id="helper")
+    fire(project, hook_event_name="Stop")
+    assert project.history()[0]["status"] == "open"
+    (project.root / "app.py").unlink()
+    after_tool(project, "h1", "rm app.py", agent_id="helper")
+    assert project.history()[0]["result"]["files"] == {"deleted": ["app.py"]}
+    before_tool(project, "h2", "refused", agent_id="helper")
+    fire(project, hook_event_name="SubagentStop", agent_id="helper")
+    assert len(project.history()) == 1
+
+
+def test_a_log_from_an_older_version_still_opens(project):
+    a = project.shell("rm app.py")["action"]
+    for column in ("actions drop column ended", "pending drop column session", "pending drop column agent"):
+        project.log.execute(f"alter table {column}")
+    again = Backstep(project.root)
+    assert again.history()[0]["id"] == a and again.undo([a])["ok"] and (project.root / "app.py").exists()
+    before_tool(project, "x", "ls")
+    fire(project, hook_event_name="Stop")
+    assert [h["kind"] for h in again.history()] == ["undo", "act"]
+
+
 def test_hook_never_blocks(project):
     p = subprocess.run([BIN, "hook"], input="not json", text=True, capture_output=True)
     assert p.returncode == 1 and "could not record" in p.stderr      # 2 would block Claude

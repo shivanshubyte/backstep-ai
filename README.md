@@ -65,8 +65,8 @@ Calls with neither rule go straight through and are marked as not undoable.
 
 ## Commands
 
-`backstep log`, `show 3`, `undo` (the last one), `undo 3 5`, `undo --to 3`, `undo --look` (only say what would happen), `preview "SQL"`, `sql "SQL"`, `run "command"`,
-`forget --days 30`. Undoing an undo is redo.
+`backstep log`, `show 3`, `undo` (the last action that still stands), `undo 3 5`, `undo --to 3`, `undo --look` (only say what would happen), `preview "SQL"`, `sql "SQL"`, `run "command"`,
+`forget --days 30`. Undoing an undo, by its number, is redo.
 
 If someone changed the same value after the agent did, nothing moves and you see who and what. Then `--keep` undoes everything else, or `--force` lets the old values win.
 
@@ -102,7 +102,8 @@ The database engine is one plain SQL file, `backstep/engine.sql`, usable from an
 - `VACUUM`, `CREATE INDEX CONCURRENTLY` and scripts with their own `COMMIT` cannot go through `sql`. A JSON `null` inside a json column comes back as an SQL `NULL`.
 - Work an agent leaves running in the background after its step ends counts as someone else's.
 - History holds copies of your files and rows, secrets included, in `~/.backstep` (readable only by you) and in the `backstep` schema.
-- The Claude Code hooks follow the documented format and are tested with simulated events, not inside a live Claude Code session.
+- The Claude Code hooks are tested with simulated events, and were tried by hand in live sessions (2.1.285, macOS). Claude Code does not report a refused command, so one
+  that also stops Claude can show as `running` until Claude finishes its next turn or closes.
 
 - The database user must not be called `backstep`; the installer says so.
 

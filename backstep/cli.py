@@ -90,7 +90,7 @@ def main(argv=None):
     p.add_argument("-n", type=int, default=20)
     p = sub.add_parser("show", help="one action in full")
     p.add_argument("id", type=int)
-    p = sub.add_parser("undo", help="undo the last action, or the ones you name")
+    p = sub.add_parser("undo", help="undo the last action that still stands, or the ones you name")
     p.add_argument("ids", type=int, nargs="*")
     p.add_argument("--to", type=int, metavar="ID", help="undo this action and everything agents did after it")
     p.add_argument("--look", action="store_true", help="only say what would happen")
@@ -145,7 +145,7 @@ def run(a):
         mode = "look" if a.look else "force" if a.force else "keep" if a.keep else "safe"
         if a.to:
             return show_undo(bs.undo_to(a.to, mode=mode))
-        ids = a.ids or [h["id"] for h in bs.history(100) if h["status"] == "done"][:1]
+        ids = a.ids or [h["id"] for h in bs.history(1000) if h["status"] == "done" and h["kind"] == "act"][:1]      # never an undo: that would bring the damage back
         if not ids:
             raise BackstepError("Nothing to undo.")
         return show_undo(bs.undo(ids, mode))

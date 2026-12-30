@@ -8,11 +8,13 @@ import time
 from .core import Backstep, BackstepError
 
 WATCH = "Bash|Edit|Write|MultiEdit|NotebookEdit"
+ENDS = ("Stop", "Interrupt", "SubagentStop", "SessionEnd")          # after these, nothing Claude started is still running. Older versions have no Interrupt
 
 
 def settings() -> dict:
     cmd = {"type": "command", "command": "backstep hook", "timeout": 60}
-    return {"SessionStart": [{"hooks": [cmd]}], **{e: [{"matcher": WATCH, "hooks": [cmd]}] for e in ("PreToolUse", "PostToolUse", "PostToolUseFailure")}}
+    return {"SessionStart": [{"hooks": [cmd]}], **{e: [{"matcher": WATCH, "hooks": [cmd]}] for e in ("PreToolUse", "PostToolUse", "PostToolUseFailure")},
+            **{e: [{"hooks": [cmd]}] for e in ENDS}}
 
 
 def summary(tool: str, given: dict) -> str:
@@ -36,17 +38,25 @@ def handle(event: dict) -> dict | None:
         except BackstepError as e:                                   # database down: still look after the files
             print(f"Backstep: {e} Recording files only.", file=sys.stderr)
             aid = bs.begin(event["tool_name"], said, "Claude", db=False)
-        bs.log.execute("insert or replace into pending values (?, ?)", (key, aid))
+        bs.log.execute("insert or replace into pending (key, action, session, agent) values (?, ?, ?, ?)", (key, aid, session, event.get("agent_id")))
+    elif kind in ENDS:
+        # A tool call that was refused or interrupted never reports back. A helper agent may still be at work when the main one stops, so each closes its own.
+        for r in bs.log.execute("select key, action from pending where session = ? and (agent is ? or ?)", (session, event.get("agent_id"), kind == "SessionEnd")).fetchall():
+            close(bs, r, session)
     else:
         row = bs.log.execute("select action from pending where key = ?", (key,)).fetchone()
         if row:
             bs.finish(row["action"], session=session, command=summary(event["tool_name"], event.get("tool_input") or {}))
             bs.log.execute("delete from pending where key = ?", (key,))
-    # A tool call that was cancelled never reports back. Close such leftovers.
+    # Leftovers of a session that ended without a word.
     for r in bs.log.execute("select p.key, p.action from pending p join actions a on a.id = p.action where a.at < ?", (time.time() - 3600,)).fetchall():
-        bs.finish(r["action"])
-        bs.log.execute("delete from pending where key = ?", (r["key"],))
+        close(bs, r)
     return None
+
+
+def close(bs: Backstep, row, session: str | None = None):
+    bs.finish_unreported(row["action"], session)
+    bs.log.execute("delete from pending where key = ?", (row["key"],))
 
 
 def main():
