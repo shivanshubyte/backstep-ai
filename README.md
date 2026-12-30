@@ -132,4 +132,6 @@ A superuser on a scratch Postgres: `DATABASE_URL=postgresql://dev:dev@localhost:
 
 `backstep/engine.sql` the database engine · `files.py` snapshots and merging · `core.py` the timeline · `mcp_server.py` · `hook.py` · `cli.py` · `ui.py` and `web/` the page · `demo/` the shop with Postgres in the browser · `site/` builds the public page · `tests/`
 
-The demo includes [PGlite](https://github.com/electric-sql/pglite) (Apache-2.0). The page uses the fonts Anybody and B612 (SIL Open Font License).
+## License
+
+[MIT](LICENSE). The demo includes [PGlite](https://github.com/electric-sql/pglite) (Apache-2.0). The page uses the fonts Anybody and B612 (SIL Open Font License).
